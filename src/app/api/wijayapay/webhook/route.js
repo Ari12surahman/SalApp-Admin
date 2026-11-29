@@ -78,16 +78,17 @@ export async function POST(request) {
           .maybeSingle();
 
         if (!existingTrx) {
+          const isTitipJajan = Boolean(orderPayload.isTitipJajan || orderPayload.catatan || orderPayload.statusAmbil === 'Menunggu');
           const trxData = {
             TrxID: invoiceNumber,
             SantriID: orderPayload.santriId || null,
             TotalHarga: orderPayload.total || amount || 0,
             Waktu: new Date().toISOString(),
-            Metode: `Transfer Online (${channelName})`,
+            Metode: isTitipJajan ? 'Pesanan Online' : `Transfer Online (${channelName})`,
             StatusPencairan: 'Belum Diajukan',
-            StatusAmbil: orderPayload.statusAmbil || 'Sudah Diambil',
+            StatusAmbil: isTitipJajan ? 'Menunggu' : (orderPayload.statusAmbil || 'Sudah Diambil'),
             WarungID: orderPayload.warungId || 'WRG-KANTIN',
-            Catatan: `WijayaPay Ref: ${trxRef}`
+            Catatan: isTitipJajan ? String(orderPayload.catatan || '').trim() : `WijayaPay Ref: ${trxRef}`
           };
 
           const { error: trxErr } = await supabase.from('Transaksi').upsert([trxData], { onConflict: 'TrxID' });
