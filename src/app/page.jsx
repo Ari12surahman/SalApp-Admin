@@ -404,7 +404,7 @@ function terbilangRupiah(angka) {
     return (konversi(n).replace(/\s+/g, ' ').trim() + ' Rupiah');
 }
 
-import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo, useDeferredValue } from "react";
 
 
 // Import Lucide Icons
@@ -429,16 +429,22 @@ const XLSXStyle = XLSXStyleModule.default || XLSXStyleModule;
 // Helper nama bank WijayaPay diimpor dari @/lib/bankLogos
 
 // --- CSS Classes (Stitch Design Taste) ---
-const inputBase = "w-full rounded-xl border border-whisper bg-surface px-4 py-2.5 text-sm text-ink focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/20 transition-all duration-200";
-const btnPrimary = "bg-accent hover:bg-accentDark active:scale-[0.98] text-white rounded-xl px-5 py-2.5 font-semibold flex items-center justify-center gap-2 transition-all duration-200 shrink-0 text-sm shadow-sm";
-const btnOutline = "bg-surface hover:bg-canvas text-ink border border-whisper rounded-xl px-5 py-2.5 font-medium flex items-center justify-center gap-2 transition-all duration-200 shrink-0 text-sm";
-const btnDanger = "bg-dangerBg hover:bg-red-100 text-danger border border-red-200 rounded-xl px-5 py-2.5 font-medium flex items-center justify-center gap-2 transition-all duration-200 shrink-0 text-sm";
+const inputBase = "w-full rounded-xl border border-whisper bg-surface px-4 py-2.5 text-sm text-ink focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/20 transition-colors duration-150";
+const btnPrimary = "bg-accent hover:bg-accentDark active:scale-[0.98] text-white rounded-xl px-5 py-2.5 font-semibold flex items-center justify-center gap-2 transition-colors duration-150 shrink-0 text-sm shadow-sm";
+const btnOutline = "bg-surface hover:bg-canvas text-ink border border-whisper rounded-xl px-5 py-2.5 font-medium flex items-center justify-center gap-2 transition-colors duration-150 shrink-0 text-sm";
+const btnDanger = "bg-dangerBg hover:bg-red-100 text-danger border border-red-200 rounded-xl px-5 py-2.5 font-medium flex items-center justify-center gap-2 transition-colors duration-150 shrink-0 text-sm";
 const btnGhost = "bg-transparent hover:bg-canvas text-steel rounded-xl px-3 py-2 text-sm transition-colors";
+
+// Pembeku konten utama saat modal terbuka agar ketikan di dalam modal tidak me-render ulang tabel/grafik di belakangnya
+const FrozenMainContent = React.memo(
+    ({ renderContent }) => renderContent(),
+    (prevProps, nextProps) => prevProps.isFrozen === true && nextProps.isFrozen === true
+);
 
 // --- KOMPONEN FORM WRAPPER ---
 const FormWrapper = ({ title, onClose, onSubmit, children, customFooter }) => (
-    <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-ink/20 backdrop-blur-[3px]">
-        <div className="bg-surface rounded-t-[1.5rem] sm:rounded-card border border-whisper w-full max-w-lg flex flex-col max-h-[90vh] relative shadow-diffused animate-fade-in-up">
+    <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-ink/35">
+        <div className="bg-surface rounded-t-[1.5rem] sm:rounded-card border border-whisper w-full max-w-lg flex flex-col max-h-[90vh] relative shadow-diffused">
             <button type="button" onClick={onClose} className="absolute top-5 right-5 z-[200] w-8 h-8 flex items-center justify-center rounded-lg bg-transparent text-steel hover:text-ink hover:bg-canvas transition-colors" style={{ cursor: 'pointer', pointerEvents: 'auto' }}>
                 <X className="w-5 h-5" />
             </button>
@@ -460,13 +466,26 @@ const FormWrapper = ({ title, onClose, onSubmit, children, customFooter }) => (
 const SantriCombobox = ({ dataSantri, formData, setFormData, disabled, isPegawai = false, dataPegawai = [] }) => {
     const [isOpen, setIsOpen] = useState(false);
     const [search, setSearch] = useState('');
+    const deferredSearch = useDeferredValue(search);
 
     const dataList = isPegawai ? dataPegawai : dataSantri;
     const idField = isPegawai ? 'nip' : 'nis';
-    const selected = dataList.find(s => String(s[idField]) === String(formData[idField]));
+    const selected = useMemo(() => dataList.find(s => String(s[idField]) === String(formData[idField])), [dataList, idField, formData[idField]]);
 
     useEffect(() => { if (selected) setSearch(`${selected[idField]} - ${selected.nama}`); else if (!formData[idField]) setSearch(''); }, [selected, formData[idField], idField]);
-    const filtered = dataList.filter(s => (s.nama || '').toLowerCase().includes((search || '').toLowerCase()) || String(s[idField] || '').includes(search));
+    const filtered = useMemo(() => {
+        const q = (deferredSearch || '').toLowerCase();
+        if (!q) return dataList.slice(0, 50);
+        const res = [];
+        for (let i = 0; i < dataList.length; i++) {
+            const s = dataList[i];
+            if ((s.nama || '').toLowerCase().includes(q) || String(s[idField] || '').includes(deferredSearch)) {
+                res.push(s);
+                if (res.length >= 50) break;
+            }
+        }
+        return res;
+    }, [dataList, deferredSearch, idField]);
 
     return (
         <div className="relative">
@@ -547,8 +566,10 @@ function App() {
     const [modalType, setModalType] = useState(null);
     const [formData, setFormData] = useState({});
     const [searchTerm, setSearchTerm] = useState('');
+    const deferredSearchTerm = useDeferredValue(searchTerm);
     const [currentPage, setCurrentPage] = useState(1);
     const [logSearch, setLogSearch] = useState('');
+    const deferredLogSearch = useDeferredValue(logSearch);
     const [logAksiFilter, setLogAksiFilter] = useState('Semua');
     const [logModulFilter, setLogModulFilter] = useState('Semua');
     const [tabunganSubTab, setTabunganSubTab] = useState('transaksi'); // 'transaksi' | 'limit' | 'iuran'
@@ -570,11 +591,13 @@ function App() {
     const [iuranSelectedKelas, setIuranSelectedKelas] = useState('');
     const [iuranSelectedNisList, setIuranSelectedNisList] = useState([]);
     const [iuranNominal, setIuranNominal] = useState(15000);
+    const deferredIuranNominal = useDeferredValue(iuranNominal);
     const [iuranKeterangan, setIuranKeterangan] = useState('Kas Ekskul');
     const [iuranAlokasi, setIuranAlokasi] = useState('KasKamar'); // 'BukuKas' | 'KasKamar' | 'None'
     const [iuranTujuanAkunNis, setIuranTujuanAkunNis] = useState('');
     const [iuranSkipInsufficient, setIuranSkipInsufficient] = useState(true);
     const [iuranSearchSantri, setIuranSearchSantri] = useState('');
+    const deferredIuranSearchSantri = useDeferredValue(iuranSearchSantri);
     const [iuranProcessing, setIuranProcessing] = useState(false);
     const [iuranHasilEksekusi, setIuranHasilEksekusi] = useState(null);
     const [iuranSectionTab, setIuranSectionTab] = useState('akunKas'); // 'akunKas' | 'tarikIuran' | 'tunggakan' | 'riwayat' | 'kategori'
@@ -673,7 +696,7 @@ function App() {
     
     useEffect(() => {
         setCurrentPage(1);
-    }, [activeTab, searchTerm]);
+    }, [activeTab, deferredSearchTerm]);
     
     const [notification, setNotification] = useState(null);
     const [scanResult, setScanResult] = useState(null);
@@ -4737,7 +4760,7 @@ function App() {
                         <h3 className="font-semibold text-ink mb-4 flex items-center gap-2"><BarChart3 className="w-5 h-5 text-blue-600" /> Tren Pemasukan 6 Bulan Terakhir</h3>
                         <div className="h-72 w-full mt-4">
                             {chartData.length > 0 ? (
-                                <ResponsiveContainer width="100%" height="100%"><BarChart data={chartData} margin={{ top: 10, right: 10, left: 10, bottom: 0 }}><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" /><XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 12 }} dy={10} /><YAxis tickFormatter={(val) => `Rp ${val / 1000}k`} axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 12 }} dx={-10} /><Tooltip cursor={{ fill: '#f1f5f9' }} formatter={(value) => [`Rp ${value.toLocaleString('id-ID')}`, 'Pemasukan']} /><Bar dataKey="Pemasukan" fill="#3b82f6" radius={[4, 4, 0, 0]} maxBarSize={50} /></BarChart></ResponsiveContainer>
+                                <ResponsiveContainer width="100%" height="100%"><BarChart data={chartData} margin={{ top: 10, right: 10, left: 10, bottom: 0 }}><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" /><XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 12 }} dy={10} /><YAxis tickFormatter={(val) => `Rp ${val / 1000}k`} axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 12 }} dx={-10} /><Tooltip cursor={{ fill: '#f1f5f9' }} formatter={(value) => [`Rp ${value.toLocaleString('id-ID')}`, 'Pemasukan']} /><Bar dataKey="Pemasukan" fill="#3b82f6" radius={[4, 4, 0, 0]} maxBarSize={50} isAnimationActive={false} /></BarChart></ResponsiveContainer>
                             ) : (<div className="h-full flex items-center justify-center text-steel text-sm">Belum ada data.</div>)}
                         </div>
                     </div>
@@ -4770,7 +4793,7 @@ function App() {
         const filteredSantri = dataSantri.filter(s =>
             (periodeAktif === 'Semua' || s.periode === periodeAktif) &&
             (santriStatusFilter === 'Semua' || (s.status || 'Aktif') === santriStatusFilter) &&
-            ((s.nama || '').toLowerCase().includes(searchTerm.toLowerCase()) || String(s.nis || '').includes(searchTerm))
+            ((s.nama || '').toLowerCase().includes(deferredSearchTerm.toLowerCase()) || String(s.nis || '').includes(deferredSearchTerm))
         );
         const alumniWithSaldo = dataSantri.filter(s => (s.status || '') === 'Alumni' && getSantriSaldoTabungan(s.nis) > 0);
         
@@ -4921,7 +4944,7 @@ function App() {
     };
 
     const renderDataPegawai = () => {
-        const filtered = dataPegawai.filter(p => (p.nama || '').toLowerCase().includes(searchTerm.toLowerCase()) || String(p.nip || '').includes(searchTerm));
+        const filtered = dataPegawai.filter(p => (p.nama || '').toLowerCase().includes(deferredSearchTerm.toLowerCase()) || String(p.nip || '').includes(deferredSearchTerm));
         
         const itemsPerPage = 10;
         const totalPages = Math.ceil(filtered.length / itemsPerPage);
@@ -5014,7 +5037,7 @@ function App() {
     };
 
     const renderTagihan = () => {
-        const filtered = dataTagihan.filter(t => String(t.status || '').trim().toLowerCase() !== 'lunas' && ((t.nama || '').toLowerCase().includes(searchTerm.toLowerCase()) || String(t.nis || '').includes(searchTerm)));
+        const filtered = dataTagihan.filter(t => String(t.status || '').trim().toLowerCase() !== 'lunas' && ((t.nama || '').toLowerCase().includes(deferredSearchTerm.toLowerCase()) || String(t.nis || '').includes(deferredSearchTerm)));
         
         const itemsPerPage = 10;
         const totalPages = Math.ceil(filtered.length / itemsPerPage);
@@ -5202,7 +5225,7 @@ function App() {
         const filtered = dataPembayaran.filter(t =>
             (masterTagihanFilter === 'Semua Tagihan' || String(t.tagihan || '').includes(masterTagihanFilter)) &&
             matchesActiveDateRange(t.tanggal) &&
-            ((t.nama || '').toLowerCase().includes(searchTerm.toLowerCase()) || String(t.nis || '').includes(searchTerm) || String(t.id || '').toLowerCase().includes(searchTerm.toLowerCase()))
+            ((t.nama || '').toLowerCase().includes(deferredSearchTerm.toLowerCase()) || String(t.nis || '').includes(deferredSearchTerm) || String(t.id || '').toLowerCase().includes(deferredSearchTerm.toLowerCase()))
         );
         const totalFilteredPembayaran = filtered.reduce((s, t) => s + Number(t.nominal || 0), 0);
         
@@ -6734,15 +6757,15 @@ function App() {
             );
         }
 
-        const nom = Number(iuranNominal || 0);
+        const nom = Number(deferredIuranNominal || 0);
         const eligibleSantri = targetSantri.filter(s => getSantriSaldoTabungan(s.nis) >= nom);
         const insufficientSantri = targetSantri.filter(s => getSantriSaldoTabungan(s.nis) < nom);
         const totalEstimasiDana = eligibleSantri.length * nom;
 
         const santriPilihanFiltered = dataSantri.filter(s => 
-            (s.nama || '').toLowerCase().includes(iuranSearchSantri.toLowerCase()) || 
-            String(s.nis || '').includes(iuranSearchSantri) ||
-            String(s.kelas || '').toLowerCase().includes(iuranSearchSantri.toLowerCase())
+            (s.nama || '').toLowerCase().includes(deferredIuranSearchSantri.toLowerCase()) || 
+            String(s.nis || '').includes(deferredIuranSearchSantri) ||
+            String(s.kelas || '').toLowerCase().includes(deferredIuranSearchSantri.toLowerCase())
         );
 
         const akunKamarTersedia = dataSantri.filter(s => 
@@ -10160,7 +10183,10 @@ function App() {
     };
 
     const renderTabungan = () => {
-        const filtered = dataTabungan.filter(t => (t.nama || '').toLowerCase().includes(searchTerm.toLowerCase()) || String(t.nis || '').includes(searchTerm));
+        const qTab = deferredSearchTerm.toLowerCase();
+        const filtered = tabunganSubTab === 'transaksi'
+            ? dataTabungan.filter(t => !qTab || (t.nama || '').toLowerCase().includes(qTab) || String(t.nis || '').includes(deferredSearchTerm))
+            : [];
         
         const itemsPerPage = 10;
         const totalPages = Math.ceil(filtered.length / itemsPerPage);
@@ -10197,8 +10223,8 @@ function App() {
         });
 
         // Perhitungan Limit Tabungan untuk sub-tab Limit dengan filter status & periode
-        const filteredSantriForLimit = dataSantri.filter(s => {
-            const matchSearch = (s.nama || '').toLowerCase().includes(searchTerm.toLowerCase()) || String(s.nis || '').includes(searchTerm);
+        const filteredSantriForLimit = tabunganSubTab === 'limit' ? dataSantri.filter(s => {
+            const matchSearch = (s.nama || '').toLowerCase().includes(deferredSearchTerm.toLowerCase()) || String(s.nis || '').includes(deferredSearchTerm);
             const matchKelas = tabunganKelasFilter === 'Semua' || String(s.kelas).trim().toLowerCase() === String(tabunganKelasFilter).trim().toLowerCase();
             
             const limitCfg = getSantriLimitConfig(s);
@@ -10222,7 +10248,7 @@ function App() {
             }
 
             return matchSearch && matchKelas && matchPeriode && matchStatus;
-        });
+        }) : [];
 
         const runningBalanceMap = memoizedRunningBalanceMap;
         const totalSaldoAll = totalSaldoTabunganAll;
@@ -10672,7 +10698,7 @@ function App() {
     };
 
     const renderPenggajian = () => {
-        const filtered = dataGaji.filter(g => (g.nama || '').toLowerCase().includes(searchTerm.toLowerCase()) || String(g.nip || '').includes(searchTerm));
+        const filtered = dataGaji.filter(g => (g.nama || '').toLowerCase().includes(deferredSearchTerm.toLowerCase()) || String(g.nip || '').includes(deferredSearchTerm));
         
         const itemsPerPage = 10;
         const totalPages = Math.ceil(filtered.length / itemsPerPage);
@@ -10786,6 +10812,7 @@ function App() {
     const [modalSuksesPencairan, setModalSuksesPencairan] = useState(null);
     const [modalConfigMOU, setModalConfigMOU] = useState(null);
     const [pencairanSearchTerm, setPencairanSearchTerm] = useState('');
+    const deferredPencairanSearch = useDeferredValue(pencairanSearchTerm);
     const [pencairanStatusFilter, setPencairanStatusFilter] = useState('Semua');
     const [rekapExpandedWarung, setRekapExpandedWarung] = useState(null);
 
@@ -11958,7 +11985,7 @@ Terima kasih atas kerja samanya.`;
             const warungNama = getNamaWarung(item.WarungID).toLowerCase();
             const warungId = String(item.WarungID || '').toLowerCase();
             const idPencairan = String(item.IDPencairan || '').toLowerCase();
-            const term = pencairanSearchTerm.toLowerCase();
+            const term = deferredPencairanSearch.toLowerCase();
             const matchSearch = warungNama.includes(term) || warungId.includes(term) || idPencairan.includes(term);
             const matchStatus = pencairanStatusFilter === 'Semua' || item.Status === pencairanStatusFilter;
             return matchSearch && matchStatus;
@@ -13963,9 +13990,9 @@ Terima kasih atas kerja samanya.`;
         const filtered = dataKas.filter(k =>
             matchesActiveDateRange(k.tanggal) &&
             (
-                (k.keterangan || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-                (k.sumber || k.sumberTujuan || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-                (k.kategori || '').toLowerCase().includes(searchTerm.toLowerCase())
+                (k.keterangan || '').toLowerCase().includes(deferredSearchTerm.toLowerCase()) ||
+                (k.sumber || k.sumberTujuan || '').toLowerCase().includes(deferredSearchTerm.toLowerCase()) ||
+                (k.kategori || '').toLowerCase().includes(deferredSearchTerm.toLowerCase())
             )
         );
         const totFilteredMasuk = filtered.filter(k => k.tipeKas === 'MASUK').reduce((s, k) => s + Number(k.nominal || 0), 0);
@@ -14122,7 +14149,7 @@ Terima kasih atas kerja samanya.`;
     };
 
     const renderLogAktivitas = () => {
-        const tokens = logSearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
+        const tokens = deferredLogSearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
         const filteredLog = dataLog.filter((l) => {
             if (!matchesActiveDateRange(l?.waktu)) return false;
             if (tokens.length > 0) {
@@ -16026,17 +16053,24 @@ Terima kasih atas kerja samanya.`;
 
                 {/* Main Content Area */}
                 <main className="flex-1 overflow-y-auto pb-24 md:pb-0 relative h-full p-4 md:p-8">
-                    {activeTab === 'dashboard' && renderDashboard()}
-                    {activeTab === 'santri' && renderDataSantri()}
-                    {activeTab === 'pegawai' && renderDataPegawai()}
-                    {activeTab === 'tagihan' && renderTagihan()}
-                    {activeTab === 'pembayaran' && renderPembayaran()}
-                    {activeTab === 'tabungan' && renderTabungan()}
-                    {activeTab === 'penggajian' && renderPenggajian()}
-                    {activeTab === 'bukukas' && renderBukuKas()}
-                    {activeTab === 'pencairan' && renderPencairanWarung()}
-                    {activeTab === 'log' && renderLogAktivitas()}
-                    {activeTab === 'pengaturan' && renderPengaturan()}
+                    <FrozenMainContent
+                        isFrozen={Boolean(modalType || detailTabunganModal || confirmDialog)}
+                        renderContent={() => (
+                            <>
+                                {activeTab === 'dashboard' && renderDashboard()}
+                                {activeTab === 'santri' && renderDataSantri()}
+                                {activeTab === 'pegawai' && renderDataPegawai()}
+                                {activeTab === 'tagihan' && renderTagihan()}
+                                {activeTab === 'pembayaran' && renderPembayaran()}
+                                {activeTab === 'tabungan' && renderTabungan()}
+                                {activeTab === 'penggajian' && renderPenggajian()}
+                                {activeTab === 'bukukas' && renderBukuKas()}
+                                {activeTab === 'pencairan' && renderPencairanWarung()}
+                                {activeTab === 'log' && renderLogAktivitas()}
+                                {activeTab === 'pengaturan' && renderPengaturan()}
+                            </>
+                        )}
+                    />
                 </main>
             </div>
 
