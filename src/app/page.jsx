@@ -404,7 +404,7 @@ function terbilangRupiah(angka) {
     return (konversi(n).replace(/\s+/g, ' ').trim() + ' Rupiah');
 }
 
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 
 
 // Import Lucide Icons
@@ -2864,10 +2864,89 @@ function App() {
         closeModal();
     };
 
+    // Pre-computed O(1) lookup maps agar pengetikan input nominal/search tidak nge-lag (tidak mengulang loop ribuan baris tiap ketikan)
+    const saldoTabunganMap = useMemo(() => {
+        const map = new Map();
+        const list = dataTabungan || [];
+        for (let i = 0; i < list.length; i++) {
+            const item = list[i];
+            const tNisRaw = String(item.nis || item.NIS || '').trim();
+            const tNisClean = tNisRaw.replace(/^0+/, '');
+            const nom = Number(item.nominal || item.Nominal || 0);
+            const j = String(item.jenis || item.Jenis || '').toLowerCase().trim();
+            const isWithdraw = j === 'tarik' || j === 'keluar' || j.includes('tarik') || j.includes('keluar') || j === 'debet' || j === 'debit';
+            const delta = isWithdraw ? -nom : nom;
+            if (tNisClean) map.set(tNisClean, (map.get(tNisClean) || 0) + delta);
+            if (tNisRaw && tNisRaw !== tNisClean) map.set(tNisRaw, (map.get(tNisRaw) || 0) + delta);
+        }
+        return map;
+    }, [dataTabungan]);
+
+    const totalSaldoTabunganAll = useMemo(() => {
+        let sum = 0;
+        const list = dataTabungan || [];
+        for (let i = 0; i < list.length; i++) {
+            const item = list[i];
+            const nom = Number(item.nominal || item.Nominal || 0);
+            const j = String(item.jenis || item.Jenis || '').toLowerCase().trim();
+            const isWithdraw = j === 'tarik' || j === 'keluar' || j.includes('tarik') || j.includes('keluar') || j === 'debet' || j === 'debit';
+            sum += isWithdraw ? -nom : nom;
+        }
+        return sum;
+    }, [dataTabungan]);
+
+    const memoizedRunningBalanceMap = useMemo(() => computeRunningBalanceMap(dataTabungan), [dataTabungan]);
+
+    const usageInPeriodMaps = useMemo(() => {
+        const harian = new Map();
+        const mingguan = new Map();
+        const bulanan = new Map();
+        const wibDate = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Jakarta' }));
+        const localYear = wibDate.getFullYear();
+        const localMonth = String(wibDate.getMonth() + 1).padStart(2, '0');
+        const localDay = String(wibDate.getDate()).padStart(2, '0');
+        const todayStr = `${localYear}-${localMonth}-${localDay}`;
+
+        const mondayDate = new Date(wibDate);
+        const day = mondayDate.getDay();
+        mondayDate.setDate(mondayDate.getDate() + ((day === 0 ? -6 : 1) - day));
+        const mondayStr = `${mondayDate.getFullYear()}-${String(mondayDate.getMonth() + 1).padStart(2, '0')}-${String(mondayDate.getDate()).padStart(2, '0')}`;
+        const monthStartStr = `${localYear}-${localMonth}-01`;
+
+        const list = dataTabungan || [];
+        for (let i = 0; i < list.length; i++) {
+            const t = list[i];
+            const tJenis = String(t.jenis || t.Jenis || '').toLowerCase().trim();
+            const isWithdraw = tJenis === 'tarik' || tJenis === 'keluar' || tJenis.includes('tarik') || tJenis.includes('keluar') || tJenis === 'debet' || tJenis === 'debit';
+            if (!isWithdraw) continue;
+            const ket = String(t.keterangan || t.Keterangan || '').toLowerCase();
+            const isJajan = ket.includes('kantin') || ket.includes('pos') || ket.includes('jajan') || ket.includes('belanja') || ket.includes('kasir') || ket.includes('trx-');
+            if (!isJajan) continue;
+            const tDate = String(t.tanggal || t.Tanggal || '').split('T')[0];
+            if (!tDate) continue;
+            const nom = Number(t.nominal || t.Nominal || 0);
+            const tNisRaw = String(t.nis || t.NIS || '').trim();
+            const tNisClean = tNisRaw.replace(/^0+/, '');
+            const addTo = (m) => {
+                if (tNisClean) m.set(tNisClean, (m.get(tNisClean) || 0) + nom);
+                if (tNisRaw && tNisRaw !== tNisClean) m.set(tNisRaw, (m.get(tNisRaw) || 0) + nom);
+            };
+            if (tDate >= todayStr) addTo(harian);
+            if (tDate >= mondayStr) addTo(mingguan);
+            if (tDate >= monthStartStr) addTo(bulanan);
+        }
+        return { harian, mingguan, bulanan };
+    }, [dataTabungan]);
+
     // Helper hitung saldo akumulatif tabungan santri (Setor bertambah, Tarik berkurang)
     const getSantriSaldoTabungan = (nis, list = dataTabungan) => {
-        const sNisClean = String(nis || '').trim().replace(/^0+/, '');
         const sNisRaw = String(nis || '').trim();
+        const sNisClean = sNisRaw.replace(/^0+/, '');
+        if (list === dataTabungan) {
+            if (sNisClean && saldoTabunganMap.has(sNisClean)) return saldoTabunganMap.get(sNisClean);
+            if (sNisRaw && saldoTabunganMap.has(sNisRaw)) return saldoTabunganMap.get(sNisRaw);
+            return 0;
+        }
         return (list || [])
             .filter(t => {
                 const tNisClean = String(t.nis || t.NIS || '').trim().replace(/^0+/, '');
@@ -2884,9 +2963,18 @@ function App() {
 
     // Helper hitung pemakaian jajan tabungan santri dalam periode tertentu (hanya belanja kantin / POS / kasir)
     const getUsageInPeriod = (nis, periode = 'harian', dataTabunganList = dataTabungan) => {
-        const sNisClean = String(nis || '').replace(/^0+/, '');
-        
-        // Dapatkan waktu dalam zona Asia/Jakarta (WIB) agar reset Senin tepat pukul 00:00:00 WIB
+        const sNisRaw = String(nis || '').trim();
+        const sNisClean = sNisRaw.replace(/^0+/, '');
+        if (dataTabunganList === dataTabungan) {
+            const targetMap = periode === 'mingguan'
+                ? usageInPeriodMaps.mingguan
+                : (periode === 'bulanan' ? usageInPeriodMaps.bulanan : usageInPeriodMaps.harian);
+            if (sNisClean && targetMap.has(sNisClean)) return targetMap.get(sNisClean);
+            if (sNisRaw && targetMap.has(sNisRaw)) return targetMap.get(sNisRaw);
+            return 0;
+        }
+
+        // Fallback jika memakai list simulasi khusus
         const wibDate = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Jakarta' }));
         const localYear = wibDate.getFullYear();
         const localMonth = String(wibDate.getMonth() + 1).padStart(2, '0');
@@ -2912,9 +3000,8 @@ function App() {
             const isWithdraw = tJenis === 'tarik' || tJenis === 'keluar' || tJenis.includes('tarik') || tJenis.includes('keluar') || tJenis === 'debet' || tJenis === 'debit';
             const tDate = String(t.tanggal || t.Tanggal || '').split('T')[0];
             const ket = String(t.keterangan || t.Keterangan || '').toLowerCase();
-            // Hanya menghitung transaksi jajan (kantin/POS/kasir). Pengambilan tabungan langsung oleh bendahara tidak dihitung ke limit jajan.
             const isJajan = ket.includes('kantin') || ket.includes('pos') || ket.includes('jajan') || ket.includes('belanja') || ket.includes('kasir') || ket.includes('trx-');
-            return (tNis === sNisClean || String(t.nis || t.NIS || '').trim() === String(nis || '').trim()) && isWithdraw && isJajan && tDate >= startDateStr;
+            return (tNis === sNisClean || String(t.nis || t.NIS || '').trim() === sNisRaw) && isWithdraw && isJajan && tDate >= startDateStr;
         });
         
         return userWithdrawals.reduce((sum, t) => sum + (Number(t.nominal || t.Nominal || 0)), 0);
@@ -4301,12 +4388,7 @@ function App() {
     const renderDashboard = () => {
         const totalPemasukan = dataPembayaran.reduce((sum, item) => sum + Number(item.nominal || 0), 0);
         const totalTunggakan = dataTagihan.filter(t => t.status !== 'Lunas').reduce((sum, item) => sum + (Number(item.nominal || 0) - Number(item.terbayar || 0)), 0);
-        const totalTabungan = dataTabungan.reduce((sum, item) => {
-            const nom = Number(item.nominal || item.Nominal || 0);
-            const j = String(item.jenis || item.Jenis || '').toLowerCase().trim();
-            const isWithdraw = j === 'tarik' || j === 'keluar' || j.includes('tarik') || j.includes('keluar') || j === 'debet' || j === 'debit';
-            return isWithdraw ? sum - nom : sum + nom;
-        }, 0);
+        const totalTabungan = totalSaldoTabunganAll;
         const totalKasMasuk = totalPemasukan + dataKas.filter(t => t.tipeKas === 'MASUK').reduce((sum, item) => sum + Number(item.nominal || 0), 0);
         const totalKasKeluar = dataGaji.reduce((sum, g) => sum + Number(g.totalBersih || 0), 0) + dataKas.filter(t => t.tipeKas === 'KELUAR').reduce((sum, item) => sum + Number(item.nominal || 0), 0);
         const saldoKasUtama = totalKasMasuk - totalKasKeluar;
@@ -10142,14 +10224,8 @@ function App() {
             return matchSearch && matchKelas && matchPeriode && matchStatus;
         });
 
-        const runningBalanceMap = computeRunningBalanceMap(dataTabungan);
-
-        const totalSaldoAll = dataTabungan.reduce((sum, item) => {
-            const nom = Number(item.nominal || item.Nominal || 0);
-            const j = String(item.jenis || item.Jenis || '').toLowerCase().trim();
-            const isWithdraw = j === 'tarik' || j === 'keluar' || j.includes('tarik') || j.includes('keluar') || j === 'debet' || j === 'debit';
-            return isWithdraw ? sum - nom : sum + nom;
-        }, 0);
+        const runningBalanceMap = memoizedRunningBalanceMap;
+        const totalSaldoAll = totalSaldoTabunganAll;
         const santriWithLimitCount = totalDibatasi;
 
         return (
