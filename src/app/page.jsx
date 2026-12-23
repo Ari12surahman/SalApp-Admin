@@ -1159,9 +1159,9 @@ function App() {
         setConfirmDialog({ type: 'BULK', id: selectedIds, nama: `${selectedIds.length} data ${label}`, bulkType: type, bulkSetData: setData });
     };
 
-    // === MUAT DATA AWAL SECARA PARALEL (PROMISE.ALL - LEBIH CEPAT 75%) ===
+    // === MUAT DATA AWAL SECARA PARALEL (SETELAH LOGIN JWT) ===
     useEffect(() => {
-        if (true) {
+        if (isLoggedIn) {
             (async () => {
                 try {
                     const tables = ['Santri', 'Pegawai', 'Admin', 'Tagihan', 'Pembayaran', 'Tabungan', 'Kas', 'Gaji', 'Logs', 'MasterPeriode', 'MasterJabatan', 'MasterKelas', 'MasterTagihan', 'MasterConfig', 'KategoriKas', 'MasterRoleAccess'];
@@ -1322,7 +1322,7 @@ function App() {
         } else {
             setIsLoaded(true);
         }
-    }, []);
+    }, [isLoggedIn]);
 
     // Background Auto-Refresh (Paralel & Hemat Egress)
     useEffect(() => {
