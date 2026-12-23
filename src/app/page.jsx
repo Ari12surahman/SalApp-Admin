@@ -1050,12 +1050,41 @@ function App() {
         return allMenuItems.filter(m => allowedIds.includes(m.id) || m.id === 'dashboard');
     };
 
-    // === LOGIN HANDLER (Validasi Server-Side via /api/auth + Fallback Offline) ===
+    // === LOGIN HANDLER (JWT Supabase Auth via salapp-auth + Fallback /api/auth) ===
     const handleLogin = async (e) => {
         e.preventDefault();
         const username = formData.loginUser?.trim();
         const password = formData.loginPass?.trim();
         if (!username || !password) { setLoginError('Isi username/NIP dan password.'); return; }
+
+        try {
+            const { data: authRes, error: fnErr } = await supabase.functions.invoke('salapp-auth', {
+                body: { type: 'bendahara', username, password }
+            });
+            if (!fnErr && authRes?.ok && authRes?.user && authRes?.session) {
+                await supabase.auth.setSession({
+                    access_token: authRes.session.access_token,
+                    refresh_token: authRes.session.refresh_token,
+                });
+                const user = authRes.user;
+                setCurrentUser(user);
+                setIsLoggedIn(true);
+                try {
+                    localStorage.setItem('_auth_loggedIn', 'true');
+                    localStorage.setItem('_auth_user', JSON.stringify(user));
+                } catch { }
+                setLoginError('');
+                setFormData({});
+                addLog('LOGIN', 'AUTH', `${user.role === 'superadmin' ? 'Admin' : 'Pegawai'} "${user.nama}" berhasil masuk.`);
+                return;
+            }
+            if (authRes && authRes.ok === false && authRes.error) {
+                setLoginError(authRes.error);
+                return;
+            }
+        } catch (err) {
+            console.warn('salapp-auth fallback ke /api/auth:', err);
+        }
 
         try {
             const res = await fetch('/api/auth', {
@@ -1113,6 +1142,7 @@ function App() {
 
     const handleLogout = () => {
         addLog('LOGOUT', 'AUTH', `"${currentUser?.nama}" keluar dari sistem.`);
+        supabase.auth.signOut().catch(() => {});
         setIsLoggedIn(false);
         setCurrentUser(null);
         setActiveTab('dashboard');
