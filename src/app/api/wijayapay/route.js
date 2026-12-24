@@ -190,7 +190,7 @@ export async function POST(request) {
     }
 
     // --- 2. ACTION: CHECK STATUS (CEK STATUS PEMBAYARAN) ---
-    if (action === 'checkStatus' || action === 'checkDokuStatus' || action === 'checkWijayapayStatus') {
+    if (action === 'checkStatus' || action === 'checkDokuStatus' || action === 'checkWijayapayStatus' || action === 'pollPakasirStatus') {
       const orderId = payload.orderId || payload.ref_id || payload.invoice_number;
       if (!orderId) {
         return NextResponse.json({ success: false, message: 'orderId / ref_id required' }, { status: 400, headers: corsHeaders });
