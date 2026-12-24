@@ -95,19 +95,28 @@ export async function POST(request) {
         callback_url: callbackUrl
       };
 
-      // Simpan ke database PakasirOrders untuk pelacakan
+      // Simpan ke database PakasirOrders untuk pelacakan (MERGE agar metadata nis/tagihanData tidak tertimpa!)
       try {
+        const { data: existingOrder } = await supabase
+          .from('PakasirOrders')
+          .select('tipe, payload')
+          .eq('order_id', orderId)
+          .maybeSingle();
+
+        const mergedPayload = {
+          ...(existingOrder?.payload || {}),
+          ...payload,
+          orderId,
+          amount,
+          codePayment,
+        };
+
         await supabase.from('PakasirOrders').upsert([{
           order_id: orderId,
-          tipe: payload.tipe || (orderId.startsWith('POS') ? 'POS' : orderId.startsWith('TB') ? 'TOPUP_TABUNGAN' : 'TAGIHAN_PORTAL'),
+          tipe: existingOrder?.tipe || payload.tipe || (orderId.startsWith('POS') ? 'POS' : orderId.startsWith('TB') ? 'TOPUP_TABUNGAN' : 'TAGIHAN_PORTAL'),
           status: 'PENDING',
-          payload: {
-            ...payload,
-            orderId,
-            amount,
-            codePayment
-          }
-        }]);
+          payload: mergedPayload,
+        }], { onConflict: 'order_id' });
       } catch (dbErr) {
         console.warn('Gagal mencatat order ke Supabase:', dbErr);
       }
@@ -227,8 +236,22 @@ export async function POST(request) {
 
       if (isPaid) {
         try {
-          await supabase.from('PakasirOrders').update({ status: 'SUCCESS' }).eq('order_id', orderId);
-        } catch (e) {}
+          const origin = request.headers.get('origin') || request.headers.get('host') || 'https://salapp-bendahara.web.id';
+          const cleanOrigin = origin.startsWith('http') ? origin : `https://${origin}`;
+          await fetch(`${cleanOrigin}/api/wijayapay/webhook`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              ref_id: orderId,
+              status: 'paid',
+              total_dibayar: rawObj?.total_dibayar || rawObj?.total_bayar || rawObj?.nominal || payload.amount || 0,
+              payment_name: rawObj?.payment_name || rawObj?.payment_method || 'WijayaPay',
+              trx_reference: rawObj?.trx_reference || '',
+            }),
+          });
+        } catch (whErr) {
+          console.warn('Fallback trigger webhook dari checkStatus gagal:', whErr);
+        }
       }
 
       return NextResponse.json({

@@ -146,7 +146,7 @@ export async function POST(request) {
             let santriNama = String(orderPayload.nama || tg.nama || '').trim();
             if (!santriNama) {
               const cleanNis = santriNis.replace(/^0+/, '');
-              const { data: santriRows } = await supabase.from('Santri').select('nis, nama');
+              const { data: santriRows } = await supabase.from('Data Santri').select('nis, nama');
               const matched = (santriRows || []).find(
                 (s) => String(s.nis || '').replace(/^0+/, '') === cleanNis
               );
@@ -229,21 +229,26 @@ export async function POST(request) {
             ? orderPayload.selectedBulkItems
             : (tgPayload?.id ? [tgPayload] : []);
 
-          for (const tg of tagihanList) {
-            if (!tg?.id) continue;
-            const { data: tRow } = await supabase.from('Tagihan').select('*').eq('id', tg.id).maybeSingle();
+          for (let idx = 0; idx < tagihanList.length; idx++) {
+            const tg = tagihanList[idx];
+            if (!tg) continue;
+            const hasDbId = Boolean(tg.id && !String(tg.id).startsWith('CUSTOM'));
+            const { data: tRow } = hasDbId
+              ? await supabase.from('Tagihan').select('*').eq('id', tg.id).maybeSingle()
+              : { data: null };
             const ref = tRow || tg;
-            const nominalTagihan = Number(ref.nominal || 0);
+            const nominalTagihan = Number(ref.nominal || tg.nominal || 0);
             const terbayarLama = Number(ref.terbayar || 0);
             const sisaLama = Math.max(0, nominalTagihan - terbayarLama);
             const amountToPay = orderPayload.isBulk
-              ? sisaLama
+              ? (sisaLama || Number(tg.nominal || 0))
               : Number(orderPayload.bayarAmount || orderPayload.amount || tg.sisa || sisaLama || amount || 0);
 
             if (amountToPay <= 0) continue;
 
             const orderSuffix = String(invoiceNumber.split('_').pop() || Date.now()).replace(/[^a-zA-Z0-9]/g, '');
-            const invId = `INV-${ref.id}-${orderSuffix}`;
+            const refKey = ref.id || `B${idx + 1}`;
+            const invId = `INV-${refKey}-${orderSuffix}`;
             const { data: existingPay } = await supabase
               .from('Pembayaran')
               .select('id')
@@ -252,8 +257,8 @@ export async function POST(request) {
 
             if (!existingPay) {
               const totalTerbayarBaru = terbayarLama + amountToPay;
-              const statusTrx = totalTerbayarBaru < nominalTagihan ? 'Cicil' : 'Lunas';
-              const sisaTagihan = Math.max(0, nominalTagihan - totalTerbayarBaru);
+              const statusTrx = nominalTagihan > 0 && totalTerbayarBaru < nominalTagihan ? 'Cicil' : 'Lunas';
+              const sisaTagihan = nominalTagihan > 0 ? Math.max(0, nominalTagihan - totalTerbayarBaru) : 0;
 
               if (tRow) {
                 await supabase.from('Tagihan').update({
@@ -265,15 +270,15 @@ export async function POST(request) {
               const { error: payErr } = await supabase.from('Pembayaran').upsert([{
                 id: invId,
                 tanggal: tglBayar,
-                nis: ref.nis || '',
-                nama: ref.nama || '',
+                nis: ref.nis || orderPayload.nis || '',
+                nama: ref.nama || orderPayload.nama || '',
                 tagihan: `${ref.tagihan || 'Tagihan'}${methodSuffix}`,
                 periode: ref.periode || '-',
                 nominal: amountToPay,
                 status: statusTrx === 'Cicil' ? 'Cicilan' : 'Lunas',
                 sisa: sisaTagihan,
                 items: JSON.stringify([{ tagihan: ref.tagihan || 'Tagihan', periode: ref.periode || '-', nominal: amountToPay }]),
-                linkedTagihans: JSON.stringify([ref.id])
+                linkedTagihans: tRow ? JSON.stringify([ref.id]) : null
               }], { onConflict: 'id' });
               if (payErr) console.error('Gagal insert Pembayaran webhook:', payErr);
             }
