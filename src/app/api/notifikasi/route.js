@@ -47,6 +47,8 @@ export async function POST(req) {
       const expoPayload = {
         to: targetToken,
         sound: 'default',
+        priority: 'high',
+        channelId: 'default',
         title: title || "Info SalApp",
         body: body || "Anda memiliki pemberitahuan baru",
         data: {
