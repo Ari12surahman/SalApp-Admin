@@ -2665,69 +2665,107 @@ function App() {
             ? Number(santriTerpilih.diskonKhusus[formData.tagihan]) || 0
             : (formData.diskonPotongan ? Number(formData.diskonPotongan) || 0 : 0);
         const tagihanWajib = Math.max(0, tarifNormal - diskonSantri);
+        const tagihanLower = String(formData.tagihan || '').toLowerCase();
+        const isNonBulanan =
+            (masterRef && String(masterRef.tipe || '').toLowerCase() !== 'bulanan' && String(masterRef.tipe || '').trim() !== '') ||
+            tagihanLower.includes('pangkal') ||
+            tagihanLower.includes('daftar ulang') ||
+            tagihanLower.includes('gedung') ||
+            tagihanLower.includes('pendaftaran') ||
+            tagihanLower.includes('seragam') ||
+            tagihanLower.includes('tahunan');
+
+        // Hitung & cocokkan dengan Tagihan aktif (termasuk cicilan lama agar tidak bikin tagihan ganda!)
+        const updatedTags = [...dataTagihan];
+        const paidTagIds = [];
+        const modifiedTagsForDb = [];
+        const newTagsForDb = [];
+        const matchedLinkedIds = [];
 
         selectedB.forEach(bln => {
             const pStr = `${bln} ${formData.tahun}`;
-            itemsToPay.push({ tagihan: formData.tagihan, periode: pStr, nominal: nominalPerBulan });
-            totalPayment += nominalPerBulan;
-            if (nominalPerBulan < tagihanWajib) {
-                anyCicilan = true;
-                totalSisa += (tagihanWajib - nominalPerBulan);
-            }
-        });
+            const targetNis = String(formData.nis).replace(/^0+/, '');
+            const targetTag = String(formData.tagihan).toLowerCase().trim();
 
-        // Update Tagihan: hanya sisa cicilan yang masuk ke Tagihan! Yang LUNAS TIDAK masuk ke Tagihan!
-        setDataTagihan(prevTags => {
-            let updatedTags = [...prevTags];
-            const paidTagIds = [];
-            selectedB.forEach(bln => {
-                const pStr = `${bln} ${formData.tahun}`;
-                const idx = updatedTags.findIndex(t =>
-                    String(t.nis).replace(/^0+/, '') === String(formData.nis).replace(/^0+/, '') &&
-                    String(t.tagihan).toLowerCase().trim() === String(formData.tagihan).toLowerCase().trim() &&
-                    formatPeriodeStr(t.periode).toLowerCase().trim() === formatPeriodeStr(pStr).toLowerCase().trim()
+            // 1. Cari yang periodenya persis sama dulu
+            let idx = updatedTags.findIndex(t =>
+                String(t.nis).replace(/^0+/, '') === targetNis &&
+                String(t.tagihan).toLowerCase().trim() === targetTag &&
+                formatPeriodeStr(t.periode).toLowerCase().trim() === formatPeriodeStr(pStr).toLowerCase().trim()
+            );
+
+            // 2. Fallback: jika tagihan non-bulanan (mis. Uang Pangkal/Daftar Ulang) atau ada cicilan aktif mapel/jenis yang sama,
+            //    potong ke tagihan cicilan yang sudah ada daripada bikin tagihan baru!
+            if (idx === -1 && (isNonBulanan || selectedB.length === 1)) {
+                idx = updatedTags.findIndex(t =>
+                    String(t.nis).replace(/^0+/, '') === targetNis &&
+                    String(t.tagihan).toLowerCase().trim() === targetTag &&
+                    String(t.status || '').toLowerCase() !== 'lunas'
                 );
-
-                if (idx > -1) {
-                    const t = updatedTags[idx];
-                    const currentTerbayar = (t.terbayar || 0) + nominalPerBulan;
-                    if (currentTerbayar >= t.nominal) {
-                        // Lunas: Hapus dari Tagihan
-                        if (t.id) paidTagIds.push(t.id);
-                        updatedTags.splice(idx, 1);
-                    } else {
-                        // Cicil: Perbarui status & terbayar
-                        updatedTags[idx] = { ...t, terbayar: currentTerbayar, status: 'Cicil' };
-                    }
-                } else {
-                    // Jika cicil (nominal bayar < tagihan wajib): masukkan sisa kewajiban ke Tagihan
-                    if (nominalPerBulan < tagihanWajib) {
-                        updatedTags.unshift({
-                            id: generateInvoiceId(formData.tagihan, updatedTags),
-                            tanggal: new Date().toISOString().split('T')[0],
-                            nis: santriTerpilih.nis,
-                            nama: santriTerpilih.nama,
-                            tagihan: formData.tagihan,
-                            periode: pStr,
-                            nominalAwal: tarifNormal,
-                            diskon: diskonSantri,
-                            nominal: tagihanWajib,
-                            terbayar: nominalPerBulan,
-                            status: 'Cicil'
-                        });
-                    }
-                    // Jika LUNAS: JANGAN tambahkan ke Tagihan! Cukup tercatat di dataPembayaran!
-                }
-            });
-            if (paidTagIds.length > 0) {
-                supabase.from('Tagihan').delete().in('id', paidTagIds).then(({ error }) => {
-                    if (error) console.error('Gagal hapus tagihan lunas manual:', error);
-                });
             }
-            return updatedTags;
+
+            if (idx > -1) {
+                const t = updatedTags[idx];
+                const nominalTagihan = Number(t.nominal) || tagihanWajib;
+                const currentTerbayar = (Number(t.terbayar) || 0) + nominalPerBulan;
+                const sisaSekarang = Math.max(0, nominalTagihan - currentTerbayar);
+                itemsToPay.push({ tagihan: formData.tagihan, periode: t.periode || pStr, nominal: nominalPerBulan });
+                totalPayment += nominalPerBulan;
+                if (t.id) matchedLinkedIds.push(t.id);
+
+                if (currentTerbayar >= nominalTagihan) {
+                    // Lunas: Hapus dari Tagihan aktif
+                    if (t.id) paidTagIds.push(t.id);
+                    updatedTags.splice(idx, 1);
+                } else {
+                    // Masih Cicil: Update terbayar & sisa
+                    anyCicilan = true;
+                    totalSisa += sisaSekarang;
+                    const nextTag = { ...t, terbayar: currentTerbayar, status: 'Cicil' };
+                    updatedTags[idx] = nextTag;
+                    modifiedTagsForDb.push(nextTag);
+                }
+            } else {
+                itemsToPay.push({ tagihan: formData.tagihan, periode: pStr, nominal: nominalPerBulan });
+                totalPayment += nominalPerBulan;
+                if (nominalPerBulan < tagihanWajib) {
+                    anyCicilan = true;
+                    totalSisa += (tagihanWajib - nominalPerBulan);
+                    const createdTag = {
+                        id: generateInvoiceId(formData.tagihan, updatedTags),
+                        tanggal: new Date().toISOString().split('T')[0],
+                        nis: santriTerpilih.nis,
+                        nama: santriTerpilih.nama,
+                        tagihan: formData.tagihan,
+                        periode: pStr,
+                        nominalAwal: tarifNormal,
+                        diskon: diskonSantri,
+                        nominal: tagihanWajib,
+                        terbayar: nominalPerBulan,
+                        status: 'Cicil'
+                    };
+                    updatedTags.unshift(createdTag);
+                    newTagsForDb.push(createdTag);
+                    matchedLinkedIds.push(createdTag.id);
+                }
+            }
         });
 
-        const pInvoiceStr = itemsToPay.length > 1 ? `${selectedB[0]} - ${selectedB[selectedB.length - 1]} ${formData.tahun}` : `${selectedB[0]} ${formData.tahun}`;
+        setDataTagihan(updatedTags);
+        if (paidTagIds.length > 0) {
+            supabase.from('Tagihan').delete().in('id', paidTagIds).then(({ error }) => {
+                if (error) console.error('Gagal hapus tagihan lunas manual:', error);
+            });
+        }
+        modifiedTagsForDb.forEach(t => {
+            supabase.from('Tagihan').update({ terbayar: t.terbayar, status: t.status }).eq('id', t.id).then(({ error }) => {
+                if (error) console.error('Gagal update cicilan tagihan manual:', error);
+            });
+        });
+
+        const pInvoiceStr = itemsToPay.length > 1
+            ? `${selectedB[0]} - ${selectedB[selectedB.length - 1]} ${formData.tahun}`
+            : (itemsToPay[0]?.periode || `${selectedB[0]} ${formData.tahun}`);
         const trxStatus = anyCicilan ? 'Cicilan' : 'Lunas';
         const newTrx = {
             id: `INV-${Math.floor(Math.random() * 10000) + '-' + Date.now()}`,
@@ -2739,7 +2777,8 @@ function App() {
             nominal: totalPayment,
             status: trxStatus,
             sisa: totalSisa,
-            items: itemsToPay
+            items: itemsToPay,
+            linkedTagihans: matchedLinkedIds.length > 0 ? matchedLinkedIds : undefined
         };
         setDataPembayaran(prev => [newTrx, ...prev]);
         addLog('CREATE', 'PEMBAYARAN MANUAL', `Menerima pembayaran manual Rp ${totalPayment.toLocaleString('id-ID')} dari ${santriTerpilih.nama}`);
