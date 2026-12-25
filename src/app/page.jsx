@@ -1487,7 +1487,8 @@ function App() {
     // === AUTO-SYNC KE SUPABASE (DEBOUNCED DELTA UPSERT) ===
     const syncTimers = useRef({});
     const syncToSheet = (sheetName, dataArray) => {
-        if (true) {
+        if (!isLoggedIn) return;
+        {
             const strData = JSON.stringify(dataArray);
             if (window['lastSync_' + sheetName] === strData) return;
 
@@ -2663,7 +2664,7 @@ function App() {
         const diskonSantri = (santriTerpilih.diskonKhusus && santriTerpilih.diskonKhusus[formData.tagihan] !== undefined && santriTerpilih.diskonKhusus[formData.tagihan] !== '')
             ? Number(santriTerpilih.diskonKhusus[formData.tagihan]) || 0
             : (formData.diskonPotongan ? Number(formData.diskonPotongan) || 0 : 0);
-        const tagihanWajib = Math.max(0, tarifNormal - diskonSantri);
+        const tagihanWajibMaster = Math.max(0, tarifNormal - diskonSantri);
         const tagihanLower = String(formData.tagihan || '').toLowerCase();
         const tipeMaster = String(masterRef?.tipe || '').toLowerCase().trim();
         const isNonBulanan =
@@ -2675,7 +2676,10 @@ function App() {
             tagihanLower.includes('gedung') ||
             tagihanLower.includes('pendaftaran') ||
             tagihanLower.includes('seragam') ||
+            tagihanLower.includes('kitab') ||
             tagihanLower.includes('tahunan');
+        const customTotalNum = parseInt(String(formData.customTotalWajib || '').replace(/\D/g, ''), 10);
+        const tagihanWajib = (isNonBulanan && customTotalNum > 0) ? customTotalNum : tagihanWajibMaster;
 
         if (!isNonBulanan && selectedB.length === 0) return showNotification('Pilih minimal 1 bulan!');
         const periodEntries = isNonBulanan ? [''] : selectedB;
@@ -2744,8 +2748,8 @@ function App() {
                         nama: santriTerpilih.nama,
                         tagihan: formData.tagihan,
                         periode: pStr,
-                        nominalAwal: tarifNormal,
-                        diskon: diskonSantri,
+                        nominalAwal: (isNonBulanan && customTotalNum > 0) ? customTotalNum : tarifNormal,
+                        diskon: (isNonBulanan && customTotalNum > 0) ? 0 : diskonSantri,
                         nominal: tagihanWajib,
                         terbayar: nominalPerBulan,
                         status: 'Cicil'
@@ -15375,6 +15379,7 @@ Terima kasih atas kerja samanya.`;
                 selectedTagLower.includes('gedung') ||
                 selectedTagLower.includes('pendaftaran') ||
                 selectedTagLower.includes('seragam') ||
+                selectedTagLower.includes('kitab') ||
                 selectedTagLower.includes('tahunan');
             const existingInsidentalBill = (isSelectedInsidental && formData.nis && formData.tagihan)
                 ? unpaidBills.find(t => String(t.tagihan).toLowerCase().trim() === selectedTagLower.trim())
@@ -15416,7 +15421,7 @@ Terima kasih atas kerja samanya.`;
                                             const nominalBersih = Math.max(0, awal - diskon);
                                             const tLower = String(val || '').toLowerCase();
                                             const tTipe = String(tRef?.tipe || '').toLowerCase().trim();
-                                            const isInsid = tTipe === 'insidental' || tTipe === 'sekali' || tTipe === 'tahunan' || tLower.includes('pangkal') || tLower.includes('daftar ulang') || tLower.includes('gedung') || tLower.includes('pendaftaran') || tLower.includes('seragam') || tLower.includes('tahunan');
+                                            const isInsid = tTipe === 'insidental' || tTipe === 'sekali' || tTipe === 'tahunan' || tLower.includes('pangkal') || tLower.includes('daftar ulang') || tLower.includes('gedung') || tLower.includes('pendaftaran') || tLower.includes('seragam') || tLower.includes('kitab') || tLower.includes('tahunan');
                                             const existBill = isInsid
                                                 ? unpaidBills.find(b => String(b.tagihan).toLowerCase().trim() === tLower.trim())
                                                 : null;
@@ -15427,6 +15432,7 @@ Terima kasih atas kerja samanya.`;
                                                 ...prev,
                                                 tagihan: val,
                                                 nominal: autoNominal,
+                                                customTotalWajib: existBill ? Number(existBill.nominal || 0) : nominalBersih,
                                                 diskonPotongan: diskon,
                                                 nominalAwal: awal
                                             }));
@@ -15444,17 +15450,42 @@ Terima kasih atas kerja samanya.`;
                                         )}
                                     </div>
                                     {isSelectedInsidental ? (
-                                        <div className="mt-3 p-3 rounded-xl border bg-blue-50 border-blue-200 text-xs text-blue-900">
-                                            {existingInsidentalBill ? (
-                                                <>
-                                                    <div className="font-bold">Cicilan Aktif Terdeteksi ({existingInsidentalBill.periode || formData.tahun})</div>
-                                                    <div className="mt-1">
-                                                        Total: <strong>Rp {Number(existingInsidentalBill.nominal || 0).toLocaleString('id-ID')}</strong> • Sudah dibayar: <strong>Rp {Number(existingInsidentalBill.terbayar || 0).toLocaleString('id-ID')}</strong> • Sisa: <strong className="text-amber-700">Rp {Math.max(0, Number(existingInsidentalBill.nominal || 0) - Number(existingInsidentalBill.terbayar || 0)).toLocaleString('id-ID')}</strong>
+                                        <div className="mt-3 space-y-3">
+                                            <div className="p-3 rounded-xl border bg-blue-50 border-blue-200 text-xs text-blue-900">
+                                                {existingInsidentalBill ? (
+                                                    <>
+                                                        <div className="font-bold">Cicilan Aktif Terdeteksi ({existingInsidentalBill.periode || formData.tahun})</div>
+                                                        <div className="mt-1">
+                                                            Total: <strong>Rp {Number(existingInsidentalBill.nominal || 0).toLocaleString('id-ID')}</strong> • Sudah dibayar: <strong>Rp {Number(existingInsidentalBill.terbayar || 0).toLocaleString('id-ID')}</strong> • Sisa: <strong className="text-amber-700">Rp {Math.max(0, Number(existingInsidentalBill.nominal || 0) - Number(existingInsidentalBill.terbayar || 0)).toLocaleString('id-ID')}</strong>
+                                                        </div>
+                                                    </>
+                                                ) : (
+                                                    <div>
+                                                        <strong>Tagihan Insidental (Nominal Fleksibel per Santri):</strong> tidak perlu pilih bulan. Sesuaikan <strong>Total Kewajiban Santri Ini</strong> jika nominalnya berbeda dengan tarif dasar.
                                                     </div>
-                                                </>
-                                            ) : (
+                                                )}
+                                            </div>
+                                            {!existingInsidentalBill && !formData.id && (
                                                 <div>
-                                                    <strong>Tagihan Insidental (Non-Bulanan):</strong> tidak perlu pilih bulan, cukup isi Tahun dan nominal uang masuk (boleh dicicil).
+                                                    <label className="block text-sm font-medium text-ink mb-1">
+                                                        Total Kewajiban Santri Ini (Rp)
+                                                        <span className="text-steel text-xs font-normal ml-2">- Bisa diubah beda-beda tiap santri</span>
+                                                    </label>
+                                                    <input
+                                                        required
+                                                        name="customTotalWajib"
+                                                        type="number"
+                                                        value={formData.customTotalWajib ?? ''}
+                                                        onChange={(e) => {
+                                                            const nextTotal = e.target.value;
+                                                            setFormData(prev => ({
+                                                                ...prev,
+                                                                customTotalWajib: nextTotal,
+                                                                nominal: (String(prev.nominal || '') === String(prev.customTotalWajib || '') || !prev.nominal) ? nextTotal : prev.nominal
+                                                            }));
+                                                        }}
+                                                        className={inputBase}
+                                                    />
                                                 </div>
                                             )}
                                         </div>
@@ -15490,7 +15521,25 @@ Terima kasih atas kerja samanya.`;
                                     <div className="mt-2"><label className="block text-sm font-medium text-ink mb-1">Tahun</label><input required name="tahun" value={formData.tahun || ''} onChange={handleInputChange} type="number" className={inputBase} /></div>
                                 </>
                             )}
-                            <div className="mt-4"><label className="block text-sm font-medium text-ink mb-1">Uang Masuk (Rp) {isSinglePay && <span className="text-amber-600 text-xs font-normal ml-2">- Kurangi nominal jika bayar cicil</span>} {!hasSelectedUnpaid && <span className="text-blue-600 text-xs font-normal ml-2">{isSelectedInsidental ? '- Tagihan Insidental (kurangi jika cicil)' : '- Berlaku PER BULAN'}</span>}</label><input required name="nominal" value={formData.nominal || ''} onChange={handleInputChange} type="number" className={`${inputBase} ${isSinglePay ? 'border-amber-300 bg-amber-50 focus:ring-amber-500' : ''}`} /></div>
+                            <div className="mt-4">
+                                <label className="block text-sm font-medium text-ink mb-1">Uang Masuk Hari Ini (Rp) {isSinglePay && <span className="text-amber-600 text-xs font-normal ml-2">- Kurangi nominal jika bayar cicil</span>} {!hasSelectedUnpaid && <span className="text-blue-600 text-xs font-normal ml-2">{isSelectedInsidental ? '- Kurangi dari Total Kewajiban jika bayar cicil' : '- Berlaku PER BULAN'}</span>}</label>
+                                <input required name="nominal" value={formData.nominal || ''} onChange={handleInputChange} type="number" className={`${inputBase} ${isSinglePay ? 'border-amber-300 bg-amber-50 focus:ring-amber-500' : ''}`} />
+                                {!hasSelectedUnpaid && isSelectedInsidental && !formData.id && (() => {
+                                    const masuk = parseInt(String(formData.nominal || '').replace(/\D/g, ''), 10) || 0;
+                                    const targetWajib = existingInsidentalBill
+                                        ? Math.max(0, Number(existingInsidentalBill.nominal || 0) - Number(existingInsidentalBill.terbayar || 0))
+                                        : (parseInt(String(formData.customTotalWajib || '').replace(/\D/g, ''), 10) || 0);
+                                    if (targetWajib <= 0 || masuk <= 0) return null;
+                                    const sisaPreview = Math.max(0, targetWajib - masuk);
+                                    return (
+                                        <div className={`mt-2 px-3 py-2 rounded-lg text-xs font-semibold border ${sisaPreview > 0 ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-emerald-50 border-emerald-200 text-emerald-700'}`}>
+                                            {sisaPreview > 0
+                                                ? `Status: Cicilan • Sisa Rp ${sisaPreview.toLocaleString('id-ID')} akan otomatis tercatat di Tagihan Aktif.`
+                                                : 'Status: Lunas (tidak menyisakan tunggakan).'}
+                                        </div>
+                                    );
+                                })()}
+                            </div>
                         </div>
                     )}
                 </FormWrapper>
