@@ -1486,8 +1486,11 @@ function App() {
 
     // === AUTO-SYNC KE SUPABASE (DEBOUNCED DELTA UPSERT) ===
     const syncTimers = useRef({});
+    const isLoggedInRef = useRef(false);
+    isLoggedInRef.current = isLoggedIn;
+
     const syncToSheet = (sheetName, dataArray) => {
-        if (!isLoggedIn) return;
+        if (!isLoggedInRef.current) return;
         {
             const strData = JSON.stringify(dataArray);
             if (window['lastSync_' + sheetName] === strData) return;
@@ -1515,6 +1518,7 @@ function App() {
         }
     };
     const debouncedSync = useCallback((sheetName, dataArray) => {
+        if (!isLoggedInRef.current) return;
         window['lastWrite_' + sheetName] = Date.now();
 
         if (syncTimers.current[sheetName]) clearTimeout(syncTimers.current[sheetName]);
@@ -1523,33 +1527,33 @@ function App() {
         }, 1200);
     }, []);
 
-    // Auto-sync setiap kali state data berubah (hanya setelah data awal sudah dimuat)
-    useEffect(() => { if (isLoaded) debouncedSync('Santri', dataSantri); }, [dataSantri, isLoaded]);
-    useEffect(() => { if (isLoaded) debouncedSync('Pegawai', dataPegawai); }, [dataPegawai, isLoaded]);
-    useEffect(() => { if (isLoaded) debouncedSync('Tagihan', dataTagihan); }, [dataTagihan, isLoaded]);
-    useEffect(() => { if (isLoaded) debouncedSync('Pembayaran', dataPembayaran); }, [dataPembayaran, isLoaded]);
-    useEffect(() => { if (isLoaded) debouncedSync('Tabungan', dataTabungan); }, [dataTabungan, isLoaded]);
-    useEffect(() => { if (isLoaded) debouncedSync('Kas', dataKas); }, [dataKas, isLoaded]);
-    useEffect(() => { if (isLoaded) debouncedSync('Gaji', dataGaji); }, [dataGaji, isLoaded]);
+    // Auto-sync setiap kali state data berubah (hanya setelah login dan data awal sudah dimuat)
+    useEffect(() => { if (isLoaded && isLoggedIn) debouncedSync('Santri', dataSantri); }, [dataSantri, isLoaded, isLoggedIn]);
+    useEffect(() => { if (isLoaded && isLoggedIn) debouncedSync('Pegawai', dataPegawai); }, [dataPegawai, isLoaded, isLoggedIn]);
+    useEffect(() => { if (isLoaded && isLoggedIn) debouncedSync('Tagihan', dataTagihan); }, [dataTagihan, isLoaded, isLoggedIn]);
+    useEffect(() => { if (isLoaded && isLoggedIn) debouncedSync('Pembayaran', dataPembayaran); }, [dataPembayaran, isLoaded, isLoggedIn]);
+    useEffect(() => { if (isLoaded && isLoggedIn) debouncedSync('Tabungan', dataTabungan); }, [dataTabungan, isLoaded, isLoggedIn]);
+    useEffect(() => { if (isLoaded && isLoggedIn) debouncedSync('Kas', dataKas); }, [dataKas, isLoaded, isLoggedIn]);
+    useEffect(() => { if (isLoaded && isLoggedIn) debouncedSync('Gaji', dataGaji); }, [dataGaji, isLoaded, isLoggedIn]);
     // Logs disimpan langsung secara append-only saat addLog dipanggil (Immutable Audit Trail)
     // Sync semua Master Data
-    useEffect(() => { if (isLoaded) debouncedSync('MasterPeriode', masterPeriodeList.map(p => ({ periode: p }))); }, [masterPeriodeList, isLoaded]);
-    useEffect(() => { if (isLoaded) debouncedSync('MasterJabatan', masterJabatanList.map(j => ({ jabatan: j }))); }, [masterJabatanList, isLoaded]);
-    useEffect(() => { if (isLoaded) debouncedSync('MasterKelas', masterKelasList.map(k => ({ kelas: k }))); }, [masterKelasList, isLoaded]);
+    useEffect(() => { if (isLoaded && isLoggedIn) debouncedSync('MasterPeriode', masterPeriodeList.map(p => ({ periode: p }))); }, [masterPeriodeList, isLoaded, isLoggedIn]);
+    useEffect(() => { if (isLoaded && isLoggedIn) debouncedSync('MasterJabatan', masterJabatanList.map(j => ({ jabatan: j }))); }, [masterJabatanList, isLoaded, isLoggedIn]);
+    useEffect(() => { if (isLoaded && isLoggedIn) debouncedSync('MasterKelas', masterKelasList.map(k => ({ kelas: k }))); }, [masterKelasList, isLoaded, isLoggedIn]);
     // Hindari menimpa database dengan array kosong pada saat baru loading
     useEffect(() => {
-        if (isLoaded && masterTagihanList.length > 0) {
+        if (isLoaded && isLoggedIn && masterTagihanList.length > 0) {
             debouncedSync('MasterTagihan', masterTagihanList);
         }
-    }, [masterTagihanList]);
+    }, [masterTagihanList, isLoaded, isLoggedIn]);
     useEffect(() => {
-        if (isLoaded) {
+        if (isLoaded && isLoggedIn) {
             const flat = [...kategoriKas.pemasukan.map(k => ({ kategori: k, tipe: 'pemasukan' })), ...kategoriKas.pengeluaran.map(k => ({ kategori: k, tipe: 'pengeluaran' }))];
             debouncedSync('KategoriKas', flat);
         }
-    }, [kategoriKas, isLoaded]);
+    }, [kategoriKas, isLoaded, isLoggedIn]);
     // Sync Admin secara debounced
-    useEffect(() => { if (isLoaded) debouncedSync('Admin', dataAdmin); }, [dataAdmin, isLoaded]);
+    useEffect(() => { if (isLoaded && isLoggedIn) debouncedSync('Admin', dataAdmin); }, [dataAdmin, isLoaded, isLoggedIn]);
 
     useEffect(() => { if (notification) { const timer = setTimeout(() => setNotification(null), 3000); return () => clearTimeout(timer); } }, [notification]);
 
@@ -2772,6 +2776,11 @@ function App() {
                 if (error) console.error('Gagal update cicilan tagihan manual:', error);
             });
         });
+        if (newTagsForDb.length > 0) {
+            supabase.from('Tagihan').upsert(newTagsForDb, { onConflict: 'id' }).then(({ error }) => {
+                if (error) console.error('Gagal simpan tagihan cicilan baru:', error);
+            });
+        }
 
         const pInvoiceStr = isNonBulanan
             ? (itemsToPay[0]?.periode || String(formData.tahun || new Date().getFullYear()))
