@@ -2666,8 +2666,11 @@ function App() {
             : (formData.diskonPotongan ? Number(formData.diskonPotongan) || 0 : 0);
         const tagihanWajib = Math.max(0, tarifNormal - diskonSantri);
         const tagihanLower = String(formData.tagihan || '').toLowerCase();
+        const tipeMaster = String(masterRef?.tipe || '').toLowerCase().trim();
         const isNonBulanan =
-            (masterRef && String(masterRef.tipe || '').toLowerCase() !== 'bulanan' && String(masterRef.tipe || '').trim() !== '') ||
+            tipeMaster === 'insidental' ||
+            tipeMaster === 'sekali' ||
+            tipeMaster === 'tahunan' ||
             tagihanLower.includes('pangkal') ||
             tagihanLower.includes('daftar ulang') ||
             tagihanLower.includes('gedung') ||
@@ -2694,9 +2697,9 @@ function App() {
                 formatPeriodeStr(t.periode).toLowerCase().trim() === formatPeriodeStr(pStr).toLowerCase().trim()
             );
 
-            // 2. Fallback: jika tagihan non-bulanan (mis. Uang Pangkal/Daftar Ulang) atau ada cicilan aktif mapel/jenis yang sama,
-            //    potong ke tagihan cicilan yang sudah ada daripada bikin tagihan baru!
-            if (idx === -1 && (isNonBulanan || selectedB.length === 1)) {
+            // 2. Fallback lintas-bulan KHUSUS untuk tagihan Insidental/Non-Bulanan (Uang Pangkal, Daftar Ulang, Formasi, dll.)
+            //    agar cicilan lanjutan memotong tagihan aktif yang sudah ada, sementara SPP Bulanan (Rutin) tetap ketat per bulan.
+            if (idx === -1 && isNonBulanan) {
                 idx = updatedTags.findIndex(t =>
                     String(t.nis).replace(/^0+/, '') === targetNis &&
                     String(t.tagihan).toLowerCase().trim() === targetTag &&
