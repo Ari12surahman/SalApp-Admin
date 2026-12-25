@@ -2651,7 +2651,6 @@ function App() {
         }
 
         const selectedB = formData.selectedBulan || [];
-        if (selectedB.length === 0) return showNotification('Pilih minimal 1 bulan!');
         let nominalPerBulan = parseInt(String(formData.nominal || '').replace(/\D/g, ''), 10);
         const itemsToPay = [];
         let totalPayment = 0;
@@ -2678,6 +2677,9 @@ function App() {
             tagihanLower.includes('seragam') ||
             tagihanLower.includes('tahunan');
 
+        if (!isNonBulanan && selectedB.length === 0) return showNotification('Pilih minimal 1 bulan!');
+        const periodEntries = isNonBulanan ? [''] : selectedB;
+
         // Hitung & cocokkan dengan Tagihan aktif (termasuk cicilan lama agar tidak bikin tagihan ganda!)
         const updatedTags = [...dataTagihan];
         const paidTagIds = [];
@@ -2685,8 +2687,9 @@ function App() {
         const newTagsForDb = [];
         const matchedLinkedIds = [];
 
-        selectedB.forEach(bln => {
-            const pStr = `${bln} ${formData.tahun}`;
+        periodEntries.forEach(bln => {
+            const tahunVal = String(formData.tahun || new Date().getFullYear());
+            const pStr = bln ? `${bln} ${tahunVal}` : tahunVal;
             const targetNis = String(formData.nis).replace(/^0+/, '');
             const targetTag = String(formData.tagihan).toLowerCase().trim();
 
@@ -2766,9 +2769,11 @@ function App() {
             });
         });
 
-        const pInvoiceStr = itemsToPay.length > 1
-            ? `${selectedB[0]} - ${selectedB[selectedB.length - 1]} ${formData.tahun}`
-            : (itemsToPay[0]?.periode || `${selectedB[0]} ${formData.tahun}`);
+        const pInvoiceStr = isNonBulanan
+            ? (itemsToPay[0]?.periode || String(formData.tahun || new Date().getFullYear()))
+            : (itemsToPay.length > 1
+                ? `${selectedB[0]} - ${selectedB[selectedB.length - 1]} ${formData.tahun}`
+                : (itemsToPay[0]?.periode || `${selectedB[0]} ${formData.tahun}`));
         const trxStatus = anyCicilan ? 'Cicilan' : 'Lunas';
         const newTrx = {
             id: `INV-${Math.floor(Math.random() * 10000) + '-' + Date.now()}`,
@@ -15358,6 +15363,22 @@ Terima kasih atas kerja samanya.`;
             const hasSelectedUnpaid = selectedTunggakanIds.length > 0;
             const isSinglePay = selectedTunggakanIds.length === 1;
             const totalSelectedUnpaid = selectedTunggakanIds.reduce((sum, id) => { const b = unpaidBills.find(t => t.id === id); return sum + (b ? (b.nominal - (b.terbayar || 0)) : 0); }, 0);
+            const selectedMasterRef = masterTagihanList.find(t => String(t.tagihan).toLowerCase().trim() === String(formData.tagihan || '').toLowerCase().trim());
+            const selectedTagLower = String(formData.tagihan || '').toLowerCase();
+            const selectedMasterTipe = String(selectedMasterRef?.tipe || '').toLowerCase().trim();
+            const isSelectedInsidental =
+                selectedMasterTipe === 'insidental' ||
+                selectedMasterTipe === 'sekali' ||
+                selectedMasterTipe === 'tahunan' ||
+                selectedTagLower.includes('pangkal') ||
+                selectedTagLower.includes('daftar ulang') ||
+                selectedTagLower.includes('gedung') ||
+                selectedTagLower.includes('pendaftaran') ||
+                selectedTagLower.includes('seragam') ||
+                selectedTagLower.includes('tahunan');
+            const existingInsidentalBill = (isSelectedInsidental && formData.nis && formData.tagihan)
+                ? unpaidBills.find(t => String(t.tagihan).toLowerCase().trim() === selectedTagLower.trim())
+                : null;
 
             const customFooter = (
                 <div className="px-6 py-4 bg-canvas border-t border-whisper flex justify-end gap-2 shrink-0 rounded-b-2xl">
@@ -15393,10 +15414,19 @@ Terima kasih atas kerja samanya.`;
                                                 : 0;
                                             const awal = tRef ? Number(tRef.nominal) || 0 : 0;
                                             const nominalBersih = Math.max(0, awal - diskon);
+                                            const tLower = String(val || '').toLowerCase();
+                                            const tTipe = String(tRef?.tipe || '').toLowerCase().trim();
+                                            const isInsid = tTipe === 'insidental' || tTipe === 'sekali' || tTipe === 'tahunan' || tLower.includes('pangkal') || tLower.includes('daftar ulang') || tLower.includes('gedung') || tLower.includes('pendaftaran') || tLower.includes('seragam') || tLower.includes('tahunan');
+                                            const existBill = isInsid
+                                                ? unpaidBills.find(b => String(b.tagihan).toLowerCase().trim() === tLower.trim())
+                                                : null;
+                                            const autoNominal = existBill
+                                                ? Math.max(0, (Number(existBill.nominal) || 0) - (Number(existBill.terbayar) || 0))
+                                                : nominalBersih;
                                             setFormData(prev => ({
                                                 ...prev,
                                                 tagihan: val,
-                                                nominal: nominalBersih,
+                                                nominal: autoNominal,
                                                 diskonPotongan: diskon,
                                                 nominalAwal: awal
                                             }));
@@ -15413,7 +15443,22 @@ Terima kasih atas kerja samanya.`;
                                             </div>
                                         )}
                                     </div>
-                                    {!formData.id ? (
+                                    {isSelectedInsidental ? (
+                                        <div className="mt-3 p-3 rounded-xl border bg-blue-50 border-blue-200 text-xs text-blue-900">
+                                            {existingInsidentalBill ? (
+                                                <>
+                                                    <div className="font-bold">Cicilan Aktif Terdeteksi ({existingInsidentalBill.periode || formData.tahun})</div>
+                                                    <div className="mt-1">
+                                                        Total: <strong>Rp {Number(existingInsidentalBill.nominal || 0).toLocaleString('id-ID')}</strong> • Sudah dibayar: <strong>Rp {Number(existingInsidentalBill.terbayar || 0).toLocaleString('id-ID')}</strong> • Sisa: <strong className="text-amber-700">Rp {Math.max(0, Number(existingInsidentalBill.nominal || 0) - Number(existingInsidentalBill.terbayar || 0)).toLocaleString('id-ID')}</strong>
+                                                    </div>
+                                                </>
+                                            ) : (
+                                                <div>
+                                                    <strong>Tagihan Insidental (Non-Bulanan):</strong> tidak perlu pilih bulan, cukup isi Tahun dan nominal uang masuk (boleh dicicil).
+                                                </div>
+                                            )}
+                                        </div>
+                                    ) : !formData.id ? (
                                         <div className="mt-3">
                                             <label className="block text-sm font-medium text-ink mb-2">Bulan Dibayar (Bisa pilih lebih dari 1)</label>
                                             <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
@@ -15445,7 +15490,7 @@ Terima kasih atas kerja samanya.`;
                                     <div className="mt-2"><label className="block text-sm font-medium text-ink mb-1">Tahun</label><input required name="tahun" value={formData.tahun || ''} onChange={handleInputChange} type="number" className={inputBase} /></div>
                                 </>
                             )}
-                            <div className="mt-4"><label className="block text-sm font-medium text-ink mb-1">Uang Masuk (Rp) {isSinglePay && <span className="text-amber-600 text-xs font-normal ml-2">- Kurangi nominal jika bayar cicil</span>} {!hasSelectedUnpaid && <span className="text-blue-600 text-xs font-normal ml-2">- Berlaku PER BULAN</span>}</label><input required name="nominal" value={formData.nominal || ''} onChange={handleInputChange} type="number" className={`${inputBase} ${isSinglePay ? 'border-amber-300 bg-amber-50 focus:ring-amber-500' : ''}`} /></div>
+                            <div className="mt-4"><label className="block text-sm font-medium text-ink mb-1">Uang Masuk (Rp) {isSinglePay && <span className="text-amber-600 text-xs font-normal ml-2">- Kurangi nominal jika bayar cicil</span>} {!hasSelectedUnpaid && <span className="text-blue-600 text-xs font-normal ml-2">{isSelectedInsidental ? '- Tagihan Insidental (kurangi jika cicil)' : '- Berlaku PER BULAN'}</span>}</label><input required name="nominal" value={formData.nominal || ''} onChange={handleInputChange} type="number" className={`${inputBase} ${isSinglePay ? 'border-amber-300 bg-amber-50 focus:ring-amber-500' : ''}`} /></div>
                         </div>
                     )}
                 </FormWrapper>
